@@ -136,6 +136,50 @@
     }
     </script>
 
+    <div id='community' style='max-width: 640px; margin: 30px auto 10px auto; font-family: Inter, sans-serif; color: white;'>
+        <div style='display: flex; gap: 12px; align-items: center; margin-bottom: 20px;'>
+            <form action='/like/{{ devotional.id }}' method='POST' style='display:inline;'>
+                <button type='submit' style='background: {% if liked %}#C9A84C{% else %}transparent{% endif %}; color: {% if liked %}#0F0F14{% else %}#C9A84C{% endif %}; border: 1px solid #C9A84C; padding: 8px 18px; border-radius: 22px; font-size: 14px; font-weight: 600; cursor: pointer;'>
+                    {% if liked %}&#9829;{% else %}&#9825;{% endif %} {{ like_count }}
+                </button>
+            </form>
+            <span style='color: #B8A9D9; font-size: 14px;'>{{ comments|length }} comment{% if comments|length != 1 %}s{% endif %}</span>
+        </div>
+
+        {% if comment_msg %}
+        <p style='background: #2D2640; padding: 12px; border-radius: 8px; font-size: 14px;'>{{ comment_msg }}</p>
+        {% endif %}
+
+        {% if current_user %}
+        <form action='/comment/{{ devotional.id }}' method='POST' style='margin-bottom: 25px;'>
+            <textarea name='body' rows='3' maxlength='1000' placeholder='Share a thought or ask a question...' style='width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #3D3555; background: #1a1a22; color: white; font-family: Inter, sans-serif; font-size: 14px; box-sizing: border-box;'></textarea>
+            <label style='display: block; margin: 8px 0; font-size: 13px; color: #B8A9D9;'>
+                <input type='checkbox' name='is_question' value='1'> This is a question for the team
+            </label>
+            <button type='submit' style='background: #C9A84C; color: #0F0F14; border: none; padding: 10px 24px; border-radius: 22px; font-weight: 700; font-size: 14px; cursor: pointer;'>Post</button>
+        </form>
+        {% else %}
+        <p style='margin-bottom: 25px; font-size: 14px;'><a href='/login' style='color: #C9A84C;'>Log in</a> to like, comment or ask a question.</p>
+        {% endif %}
+
+        {% for c in comments %}
+        <div style='border-top: 1px solid #3D3555; padding: 14px 0;'>
+            <p style='font-size: 13px; color: #B8A9D9; margin-bottom: 4px;'>
+                <strong style='color: white;'>{{ c.name }}</strong> &middot; {{ c.created_at }}{% if c.is_question %} &middot; <span style='color: #C9A84C;'>Question</span>{% endif %}
+            </p>
+            <p style='white-space: pre-wrap; font-size: 15px; line-height: 1.6; margin: 0 0 8px 0;'>{{ c.body }}</p>
+            {% if current_user and current_user.id != c.user_id %}
+            <form action='/comment/{{ c.id }}/report' method='POST' style='display: inline;'>
+                <button type='submit' onclick="return confirm('Report this comment?');" style='background: none; border: none; color: #8a8a99; font-size: 12px; cursor: pointer; padding: 0; margin-right: 14px;'>Report</button>
+            </form>
+            <form action='/block/{{ c.user_id }}' method='POST' style='display: inline;'>
+                <button type='submit' onclick="return confirm('Block this person? You will no longer see their comments.');" style='background: none; border: none; color: #8a8a99; font-size: 12px; cursor: pointer; padding: 0;'>Block</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
     {% if current_user %}
     <div style='text-align: center; margin-top: 25px;'>
         <a href='/notes/{{ devotional.id }}'
