@@ -76,6 +76,9 @@
         var W = 1080, H = 1350;
         canvas.width = W; canvas.height = H;
         var ctx = canvas.getContext('2d');
+        try { await document.fonts.load('64px Lora'); await document.fonts.load('700 30px Inter'); } catch(e) {}
+        var imgUrl = {{ daily_image | tojson }};
+        imgUrl = imgUrl.split('w=800').join('w=1600');
         var bg = null;
         try {
             bg = await new Promise(function(resolve) {
@@ -84,7 +87,7 @@
                 im.onload = function() { resolve(im); };
                 im.onerror = function() { resolve(null); };
                 setTimeout(function() { resolve(null); }, 8000);
-                im.src = {{ daily_image | tojson }};
+                im.src = imgUrl;
             });
         } catch(e) { bg = null; }
         ctx.fillStyle = '#0F0F14'; ctx.fillRect(0, 0, W, H);
@@ -94,18 +97,19 @@
             ctx.drawImage(bg, (W - dw) / 2, (H - dh) / 2, dw, dh);
         }
         var shade = ctx.createLinearGradient(0, 0, 0, H);
-        shade.addColorStop(0, 'rgba(0,0,0,0.35)');
-        shade.addColorStop(0.5, 'rgba(0,0,0,0.5)');
-        shade.addColorStop(1, 'rgba(0,0,0,0.75)');
+        shade.addColorStop(0, 'rgba(0,0,0,0.15)');
+        shade.addColorStop(0.5, 'rgba(0,0,0,0.2)');
+        shade.addColorStop(1, 'rgba(0,0,0,0.55)');
         ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
         ctx.textAlign = 'left';
-        ctx.fillStyle = '#C9A84C'; ctx.font = '700 28px Inter, sans-serif';
+        ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 18;
+        ctx.fillStyle = '#FFFFFF'; ctx.font = '700 28px Inter, sans-serif';
         ctx.fillText('FELLOWSHIP WITH THE WORD', 90, 120);
-        ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = '30px Inter, sans-serif';
-        ctx.fillText('Verse of the day', 90, 420);
-        var fontSize = verse.length < 180 ? 50 : 40;
-        var lineHeight = fontSize + 22;
-        ctx.fillStyle = '#FFFFFF'; ctx.font = 'italic ' + fontSize + 'px Georgia, serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '32px Inter, sans-serif';
+        ctx.fillText('Verse of the day', 90, 380);
+        var fontSize = verse.length < 180 ? 64 : 52;
+        var lineHeight = Math.round(fontSize * 1.4);
+        ctx.fillStyle = '#FFFFFF'; ctx.font = fontSize + 'px Lora, Georgia, serif';
         var words = verse.split(' '); var line = ''; var lines = [];
         for (var i = 0; i < words.length; i++) {
             var test = line + words[i] + ' ';
@@ -113,12 +117,13 @@
             else { line = test; }
         }
         lines.push(line.trim());
-        var y = 500;
+        var y = 470;
         for (var j = 0; j < lines.length; j++) { ctx.fillText(lines[j], 90, y + (j * lineHeight)); }
-        ctx.fillStyle = '#C9A84C'; ctx.font = '700 30px Inter, sans-serif';
-        ctx.fillText(title, 90, y + (lines.length * lineHeight) + 50);
-        ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '24px Inter, sans-serif';
+        ctx.font = '700 32px Inter, sans-serif';
+        ctx.fillText(title, 90, y + (lines.length * lineHeight) + 40);
+        ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '24px Inter, sans-serif';
         ctx.fillText('fellowshipwiththeword.org', 90, H - 90);
+        ctx.shadowBlur = 0;
         try {
             var blob = await new Promise(function(resolve) { canvas.toBlob(resolve, 'image/png'); });
             var file = new File([blob], 'devotional.png', { type: 'image/png' });
