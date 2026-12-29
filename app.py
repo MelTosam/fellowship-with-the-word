@@ -288,10 +288,153 @@ def devotional_detail(devotional_id):
         if current_user:
             favourited = is_favourited(current_user['id'], 'devotional', devotional_id)
         daily_image = get_daily_image()
+        conn2, db_type2 = get_db_connection()
+        cur2 = conn2.cursor()
+        ph2 = get_placeholder(db_type2)
+        cur2.execute(f'SELECT COUNT(*) FROM devotional_likes WHERE devotional_id = {ph2}', (devotional_id,))
+        like_count = cur2.fetchone()[0]
+        liked = False
+        blocked_ids = set()
+        if current_user:
+            cur2.execute(f'SELECT id FROM devotional_likes WHERE devotional_id = {ph2} AND user_id = {ph2}', (devotional_id, current_user['id']))
+            liked = cur2.fetchone() is not None
+            cur2.execute(f'SELECT blocked_id FROM user_blocks WHERE blocker_id = {ph2}', (current_user['id'],))
+            blocked_ids = set(r[0] for r in cur2.fetchall())
+        cur2.execute(f"SELECT c.id, u.name, c.body, c.is_question, c.created_at, c.user_id FROM comments c JOIN users u ON u.id = c.user_id WHERE c.devotional_id = {ph2} AND c.status = 'approved' ORDER BY c.id ASC", (devotional_id,))
+        comments = []
+        for r in cur2.fetchall():
+            if r[5] in blocked_ids:
+                continue
+            comments.append({'id': r[0], 'name': (r[1] or 'Friend').split(' ')[0], 'body': r[2], 'is_question': bool(r[3]), 'created_at': r[4], 'user_id': r[5]})
+        conn2.close()
+        comment_msg = session.pop('comment_msg', None)
         return render_template('devotional_detail.html', devotional=devotional,
-            current_user=current_user, favourited=favourited, daily_image=daily_image)
+            current_user=current_user, favourited=favourited, daily_image=daily_image,
+            like_count=like_count, liked=liked, comments=comments, comment_msg=comment_msg)
     else:
         return 'Devotional not found', 404
+
+# ---------- Likes, comments, moderation ----------
+COMMENTS_ADMIN_PAGE = '''{% extends 'base.html' %}
+{% block content %}
+<div style="max-width:720px;margin:30px auto;font-family:Inter,sans-serif;color:white;">
+<h2 style="color:#C9A84C;">Comments to review</h2>
+{% if not items %}<p>Nothing to review right now.</p>{% endif %}
+{% for c in items %}
+<div style="background:#1a1a22;border:1px solid #3D3555;border-radius:10px;padding:14px;margin-bottom:12px;">
+<p style="font-size:12px;color:#B8A9D9;">{{ c.name }} ({{ c.email }}) on devotional {{ c.devotional_id }} - status: {{ c.status }}{% if c.report_count %} - reported {{ c.report_count }} time(s){% endif %}{% if c.is_question %} - QUESTION{% endif %}</p>
+<p style="white-space:pre-wrap;">{{ c.body }}</p>
+<form method="POST">
+<input type="hidden" name="comment_id" value="{{ c.id }}">
+<button name="action" value="approve" style="background:#C9A84C;color:#0F0F14;border:none;padding:8px 16px;border-radius:20px;font-weight:700;cursor:pointer;margin-right:6px;">Approve</button>
+<button name="action" value="hide" style="background:transparent;color:#C9A84C;border:1px solid #C9A84C;padding:8px 16px;border-radius:20px;cursor:pointer;margin-right:6px;">Hide</button>
+<button name="action" value="delete" onclick="return confirm('Delete this comment for good?');" style="background:transparent;color:#ff8080;border:1px solid #ff8080;padding:8px 16px;border-radius:20px;cursor:pointer;">Delete</button>
+</form>
+</div>
+{% endfor %}
+</div>
+{% endblock %}'''
+
+@app.route('/like/<int:devotional_id>', methods=['POST'])
+def toggle_like(devotional_id):
+    current_user = get_current_user()
+    if not current_user:
+        return redirect(url_for('login'))
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    ph = get_placeholder(db_type)
+    cursor.execute(f'SELECT id FROM devotional_likes WHERE user_id = {ph} AND devotional_id = {ph}', (current_user['id'], devotional_id))
+    existing = cursor.fetchone()
+    if existing:
+        cursor.execute(f'DELETE FROM devotional_likes WHERE id = {ph}', (existing[0],))
+    else:
+        cursor.execute(f'INSERT INTO devotional_likes (user_id, devotional_id) VALUES ({ph}, {ph})', (current_user['id'], devotional_id))
+    conn.commit()
+    conn.close()
+    return redirect(url_for('devotional_detail', devotional_id=devotional_id) + '#community')
+
+@app.route('/comment/<int:devotional_id>', methods=['POST'])
+def post_comment(devotional_id):
+    current_user = get_current_user()
+    if not current_user:
+        return redirect(url_for('login'))
+    body = (request.form.get('body') or '').strip()
+    is_question = 1 if request.form.get('is_question') else 0
+    if not body:
+        session['comment_msg'] = 'Please write something first.'
+    elif len(body) > 1000:
+        session['comment_msg'] = 'That is too long. Please keep it under 1000 characters.'
+    else:
+        conn, db_type = get_db_connection()
+        cursor = conn.cursor()
+        ph = get_placeholder(db_type)
+        created_at = datetime.date.today().strftime('%d-%m-%Y')
+        cursor.execute(f"INSERT INTO comments (devotional_id, user_id, body, is_question, status, created_at) VALUES ({ph}, {ph}, {ph}, {ph}, 'pending', {ph})",
+            (devotional_id, current_user['id'], body, is_question, created_at))
+        conn.commit()
+        conn.close()
+        session['comment_msg'] = 'Thank you! Your comment will appear once it has been approved.'
+    return redirect(url_for('devotional_detail', devotional_id=devotional_id) + '#community')
+
+@app.route('/comment/<int:comment_id>/report', methods=['POST'])
+def report_comment(comment_id):
+    current_user = get_current_user()
+    if not current_user:
+        return redirect(url_for('login'))
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    ph = get_placeholder(db_type)
+    cursor.execute(f'SELECT devotional_id FROM comments WHERE id = {ph}', (comment_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return redirect(url_for('home'))
+    cursor.execute(f'UPDATE comments SET report_count = COALESCE(report_count, 0) + 1 WHERE id = {ph}', (comment_id,))
+    conn.commit()
+    conn.close()
+    session['comment_msg'] = 'Thank you. We will review this comment.'
+    return redirect(url_for('devotional_detail', devotional_id=row[0]) + '#community')
+
+@app.route('/block/<int:user_id>', methods=['POST'])
+def block_user(user_id):
+    current_user = get_current_user()
+    if not current_user:
+        return redirect(url_for('login'))
+    if user_id != current_user['id']:
+        conn, db_type = get_db_connection()
+        cursor = conn.cursor()
+        ph = get_placeholder(db_type)
+        cursor.execute(f'SELECT id FROM user_blocks WHERE blocker_id = {ph} AND blocked_id = {ph}', (current_user['id'], user_id))
+        if not cursor.fetchone():
+            cursor.execute(f'INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ({ph}, {ph})', (current_user['id'], user_id))
+            conn.commit()
+        conn.close()
+        session['comment_msg'] = 'User blocked. You will no longer see their comments.'
+    return redirect(request.referrer or url_for('home'))
+
+@app.route('/admin/comments', methods=['GET', 'POST'])
+def admin_comments():
+    if not session.get('admin'):
+        return redirect(url_for('admin_login'))
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    ph = get_placeholder(db_type)
+    if request.method == 'POST':
+        comment_id = request.form.get('comment_id')
+        action = request.form.get('action')
+        if comment_id and action == 'approve':
+            cursor.execute(f"UPDATE comments SET status = 'approved' WHERE id = {ph}", (comment_id,))
+        elif comment_id and action == 'hide':
+            cursor.execute(f"UPDATE comments SET status = 'hidden' WHERE id = {ph}", (comment_id,))
+        elif comment_id and action == 'delete':
+            cursor.execute(f'DELETE FROM comments WHERE id = {ph}', (comment_id,))
+        conn.commit()
+        conn.close()
+        return redirect(url_for('admin_comments'))
+    cursor.execute("SELECT c.id, u.name, u.email, c.body, c.is_question, c.status, COALESCE(c.report_count, 0), c.devotional_id FROM comments c JOIN users u ON u.id = c.user_id WHERE c.status = 'pending' OR COALESCE(c.report_count, 0) > 0 ORDER BY c.id DESC")
+    items = [{'id': r[0], 'name': r[1], 'email': r[2], 'body': r[3], 'is_question': bool(r[4]), 'status': r[5], 'report_count': r[6], 'devotional_id': r[7]} for r in cursor.fetchall()]
+    conn.close()
+    return render_template_string(COMMENTS_ADMIN_PAGE, items=items)
 
 @app.route('/sermons')
 def sermons_page():
