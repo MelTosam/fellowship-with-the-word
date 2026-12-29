@@ -358,6 +358,23 @@ def toggle_like(devotional_id):
     conn.close()
     return redirect(url_for('devotional_detail', devotional_id=devotional_id) + '#community')
 
+def notify_admin_comment(name, body, is_question, devotional_id):
+    try:
+        api_key = os.environ.get('RESEND_API_KEY')
+        to_email = os.environ.get('ADMIN_NOTIFY_EMAIL')
+        if not api_key or not to_email:
+            return
+        kind = 'question' if is_question else 'comment'
+        html = ('<p>New ' + kind + ' from <strong>' + str(html_escape(name)) + '</strong> on devotional ' + str(devotional_id) + ':</p>'
+            '<p style="padding:12px;background:#f4f4f4;border-radius:8px;">' + str(html_escape(body)).replace(chr(10), '<br>') + '</p>'
+            '<p><a href="' + SITE_URL + '/admin/comments">Review and approve it here</a></p>')
+        requests.post('https://api.resend.com/emails',
+            headers={'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'},
+            json={'from': NEWSLETTER_FROM, 'to': [to_email], 'subject': 'New ' + kind + ' to review on FWTW', 'html': html},
+            timeout=10)
+    except Exception:
+        pass
+
 @app.route('/comment/<int:devotional_id>', methods=['POST'])
 def post_comment(devotional_id):
     current_user = get_current_user()
@@ -378,6 +395,7 @@ def post_comment(devotional_id):
             (devotional_id, current_user['id'], body, is_question, created_at))
         conn.commit()
         conn.close()
+        notify_admin_comment(current_user['name'], body, is_question, devotional_id)
         session['comment_msg'] = 'Thank you! Your comment will appear once it has been approved.'
     return redirect(url_for('devotional_detail', devotional_id=devotional_id) + '#community')
 
