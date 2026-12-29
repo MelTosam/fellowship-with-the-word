@@ -350,6 +350,11 @@ def toggle_like(devotional_id):
     else:
         cursor.execute(f'INSERT INTO devotional_likes (user_id, devotional_id) VALUES ({ph}, {ph})', (current_user['id'], devotional_id))
     conn.commit()
+    if request.headers.get('X-Requested-With') == 'fetch':
+        cursor.execute(f'SELECT COUNT(*) FROM devotional_likes WHERE devotional_id = {ph}', (devotional_id,))
+        total = cursor.fetchone()[0]
+        conn.close()
+        return {'liked': not existing, 'count': total}
     conn.close()
     return redirect(url_for('devotional_detail', devotional_id=devotional_id) + '#community')
 
