@@ -142,8 +142,8 @@
         </button>
     </div>
 
-    <div id='sheet' onclick='if (event.target === this) closeSheet();' style='display: none; position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(0,0,0,0.6); z-index: 1000;'>
-        <div style='position: absolute; left: 0; right: 0; bottom: 0; max-height: 78vh; overflow-y: auto; background: #16161d; border-radius: 20px 20px 0 0; padding: 18px 20px 28px 20px; font-family: Inter, sans-serif; color: white; box-sizing: border-box;'>
+    <div id='sheet' onclick='if (event.target === this) closeSheet();' style='display: none; position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(0,0,0,0.6); z-index: 100000;'>
+        <div style='position: absolute; left: 0; right: 0; bottom: 0; max-height: 70vh; max-height: 70dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: #16161d; border-radius: 20px 20px 0 0; padding: 18px 20px calc(60px + env(safe-area-inset-bottom)) 20px; font-family: Inter, sans-serif; color: white; box-sizing: border-box;'>
             <div style='display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;'>
                 <strong style='font-size: 16px;'>Comments</strong>
                 <button type='button' onclick='closeSheet()' aria-label='Close' style='background: none; border: none; color: #B8A9D9; font-size: 26px; cursor: pointer; line-height: 1;'>&times;</button>
