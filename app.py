@@ -538,6 +538,131 @@ def profile():
     return render_template('profile.html', current_user=current_user,
         favourite_devotionals=favourite_devotionals, favourite_sermons=favourite_sermons)
 
+# ---------- Newsletter ----------
+from itsdangerous import URLSafeSerializer, BadSignature
+from markupsafe import escape as html_escape
+from flask import render_template_string
+
+SITE_URL = os.environ.get('SITE_URL', 'https://fellowshipwiththeword.org')
+NEWSLETTER_FROM = os.environ.get('NEWSLETTER_FROM', 'Fellowship With The Word <hello@fellowshipwiththeword.org>')
+
+UNSUB_PAGE = '''{% extends 'base.html' %}
+{% block content %}
+<div style="max-width:480px;margin:40px auto;text-align:center;font-family:Inter,sans-serif;color:white;">
+{% if bad %}<p>This unsubscribe link is not valid.</p>
+{% elif done %}<h2>You have been unsubscribed</h2><p>You will not get any more emails from us. Your account is unchanged.</p>
+{% else %}<h2>Unsubscribe from emails?</h2><p>You will stop getting newsletters and updates. Your account stays as it is.</p>
+<form method="POST"><button type="submit" style="background:#C9A84C;color:#0F0F14;border:none;padding:12px 28px;border-radius:25px;font-weight:700;cursor:pointer;">Yes, unsubscribe me</button></form>
+{% endif %}
+</div>
+{% endblock %}'''
+
+NEWSLETTER_PAGE = '''{% extends 'base.html' %}
+{% block content %}
+<div style="max-width:640px;margin:30px auto;font-family:Inter,sans-serif;color:white;">
+<h2 style="color:#C9A84C;">Send a newsletter</h2>
+<p>This will go to <strong>{{ count }}</strong> people who have not unsubscribed.</p>
+{% if msg %}<p style="background:#2D2640;padding:12px;border-radius:8px;">{{ msg }}</p>{% endif %}
+<form method="POST">
+<input name="subject" value="{{ subject }}" placeholder="Subject" style="width:100%;padding:10px;margin-bottom:10px;border-radius:8px;border:1px solid #3D3555;background:#1a1a22;color:white;box-sizing:border-box;">
+<textarea name="body" rows="12" placeholder="Write your message here..." style="width:100%;padding:10px;margin-bottom:10px;border-radius:8px;border:1px solid #3D3555;background:#1a1a22;color:white;box-sizing:border-box;">{{ body }}</textarea>
+<input name="test_email" value="{{ test_email }}" placeholder="Your email address, for a test" style="width:100%;padding:10px;margin-bottom:10px;border-radius:8px;border:1px solid #3D3555;background:#1a1a22;color:white;box-sizing:border-box;">
+<button type="submit" name="action" value="test" style="background:transparent;color:#C9A84C;border:1px solid #C9A84C;padding:10px 22px;border-radius:25px;font-weight:700;cursor:pointer;margin-right:8px;">Send test to this address</button>
+<button type="submit" name="action" value="send" onclick="return confirm('Send this to everyone on the list?');" style="background:#C9A84C;color:#0F0F14;border:none;padding:11px 24px;border-radius:25px;font-weight:700;cursor:pointer;">Send to everyone</button>
+</form>
+</div>
+{% endblock %}'''
+
+def unsub_serializer():
+    return URLSafeSerializer(app.secret_key, salt='newsletter-unsub')
+
+def unsub_link(user_id):
+    return SITE_URL + '/unsubscribe/' + unsub_serializer().dumps(user_id)
+
+def build_email(name, message, user_id):
+    link = unsub_link(user_id)
+    body = str(html_escape(message)).replace(chr(10), '<br>')
+    first = (name or 'friend').split(' ')[0]
+    html = ('<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:20px;color:#222;line-height:1.6;">'
+        '<p>Hi ' + str(html_escape(first)) + ',</p>'
+        '<p>' + body + '</p>'
+        '<hr style="border:none;border-top:1px solid #ddd;margin:30px 0;">'
+        '<p style="font-size:12px;color:#777;">You are receiving this because you have an account at Fellowship With The Word. '
+        '<a href="' + link + '">Unsubscribe</a></p></div>')
+    return html, link
+
+def send_emails(items, subject, message):
+    api_key = os.environ.get('RESEND_API_KEY')
+    if not api_key:
+        return False, 'RESEND_API_KEY is not set on this server.'
+    payload = []
+    for name, email, uid in items:
+        html, link = build_email(name, message, uid)
+        payload.append({
+            'from': NEWSLETTER_FROM,
+            'to': [email],
+            'subject': subject,
+            'html': html,
+            'headers': {'List-Unsubscribe': '<' + link + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'}
+        })
+    for i in range(0, len(payload), 100):
+        r = requests.post('https://api.resend.com/emails/batch',
+            headers={'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'},
+            json=payload[i:i + 100], timeout=25)
+        if r.status_code != 200:
+            return False, str(r.status_code) + ' ' + r.text[:300]
+    return True, 'ok'
+
+@app.route('/unsubscribe/<token>', methods=['GET', 'POST'])
+def unsubscribe(token):
+    try:
+        user_id = unsub_serializer().loads(token)
+    except BadSignature:
+        return render_template_string(UNSUB_PAGE, done=False, bad=True), 400
+    if request.method == 'POST':
+        conn, db_type = get_db_connection()
+        cursor = conn.cursor()
+        ph = get_placeholder(db_type)
+        cursor.execute(f'UPDATE users SET email_opt_out = 1 WHERE id = {ph}', (user_id,))
+        conn.commit()
+        conn.close()
+        return render_template_string(UNSUB_PAGE, done=True, bad=False)
+    return render_template_string(UNSUB_PAGE, done=False, bad=False)
+
+@app.route('/admin/newsletter', methods=['GET', 'POST'])
+def admin_newsletter():
+    if not session.get('admin'):
+        return redirect(url_for('admin_login'))
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id, name, email FROM users WHERE COALESCE(email_opt_out, 0) = 0')
+    recipients = cursor.fetchall()
+    conn.close()
+    msg = session.pop('nl_msg', None)
+    subject = ''
+    body = ''
+    test_email = ''
+    if request.method == 'POST':
+        subject = (request.form.get('subject') or '').strip()
+        body = (request.form.get('body') or '').strip()
+        test_email = (request.form.get('test_email') or '').strip()
+        action = request.form.get('action')
+        if not subject or not body:
+            msg = 'Please fill in the subject and the message.'
+        elif action == 'test':
+            if not test_email:
+                msg = 'Please type your email address for the test.'
+            else:
+                ok, info = send_emails([('Test', test_email, 0)], subject, body)
+                msg = ('Test sent to ' + test_email + '. Check your inbox and spam folder.') if ok else ('Test failed: ' + info)
+        elif action == 'send':
+            items = [(r[1], r[2], r[0]) for r in recipients]
+            ok, info = send_emails(items, subject, body)
+            session['nl_msg'] = ('Sent to ' + str(len(items)) + ' people.') if ok else ('Sending failed: ' + info)
+            return redirect(url_for('admin_newsletter'))
+    return render_template_string(NEWSLETTER_PAGE, count=len(recipients), msg=msg,
+        subject=subject, body=body, test_email=test_email)
+
 @app.route('/admin/login', methods=['GET', 'POST'])
 def admin_login():
     error = None
