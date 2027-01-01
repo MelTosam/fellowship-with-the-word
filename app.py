@@ -613,6 +613,10 @@ def about():
 def contact():
     return render_template('contact.html')
 
+@app.route('/terms')
+def terms():
+    return render_template('terms.html')
+
 @app.route('/privacy')
 def privacy():
     return render_template('privacy.html')
@@ -680,8 +684,11 @@ def signup():
         name = request.form.get('name')
         email = request.form.get('email')
         password = request.form.get('password')
+        agreed = request.form.get('agree_terms')
         if not name or not email or not password:
             error = 'Please fill in all fields.'
+        elif not agreed:
+            error = 'Please tick the box to agree to the Terms of Use.'
         else:
             conn, db_type = get_db_connection()
             cursor = conn.cursor()
