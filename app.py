@@ -695,7 +695,7 @@ def cron_send_push():
     import os, json, hmac
     import requests as _rq
     key = os.environ.get('CRON_KEY') or ''
-    given = request.args.get('key') or ''
+    given = request.headers.get('X-Cron-Key') or request.args.get('key') or ''
     if not key or not hmac.compare_digest(key.encode(), given.encode()):
         return jsonify({'ok': False, 'error': 'not allowed'}), 403
     try:
