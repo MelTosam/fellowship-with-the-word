@@ -613,6 +613,43 @@ def about():
 def contact():
     return render_template('contact.html')
 
+_device_table_ready = False
+
+def _ensure_device_table():
+    global _device_table_ready
+    if _device_table_ready:
+        return
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    if db_type == 'postgresql':
+        cursor.execute("CREATE TABLE IF NOT EXISTS device_tokens (id SERIAL PRIMARY KEY, user_id INTEGER, token TEXT NOT NULL, platform TEXT, created_at TEXT)")
+    else:
+        cursor.execute("CREATE TABLE IF NOT EXISTS device_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, token TEXT NOT NULL, platform TEXT, created_at TEXT)")
+    conn.commit()
+    conn.close()
+    _device_table_ready = True
+
+@app.route('/api/device-token', methods=['POST'])
+def save_device_token():
+    from flask import jsonify as _jsonify
+    data = request.get_json(silent=True) or {}
+    token = (data.get('token') or '').strip()
+    platform = (data.get('platform') or 'ios').strip()[:20]
+    if not token or len(token) > 500:
+        return _jsonify({'ok': False}), 400
+    user = get_current_user()
+    user_id = user['id'] if user else None
+    _ensure_device_table()
+    conn, db_type = get_db_connection()
+    cursor = conn.cursor()
+    ph = get_placeholder(db_type)
+    cursor.execute(f'DELETE FROM device_tokens WHERE token = {ph}', (token,))
+    cursor.execute(f'INSERT INTO device_tokens (user_id, token, platform, created_at) VALUES ({ph}, {ph}, {ph}, {ph})',
+                   (user_id, token, platform, datetime.date.today().strftime('%d-%m-%Y')))
+    conn.commit()
+    conn.close()
+    return _jsonify({'ok': True})
+
 @app.route('/terms')
 def terms():
     return render_template('terms.html')

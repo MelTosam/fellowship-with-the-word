@@ -108,5 +108,61 @@
             });
         }
     </script>
+<script>
+(function () {
+  try {
+    var C = window.Capacitor;
+    if (!C || !C.isNativePlatform || !C.isNativePlatform()) return;
+    var FM = C.Plugins && C.Plugins.FirebaseMessaging;
+    if (!FM) return;
+    var platform = C.getPlatform ? C.getPlatform() : 'ios';
+    function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function read(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function send(token) {
+      fetch('/api/device-token', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: token, platform: platform}), credentials: 'same-origin'}).catch(function () {});
+    }
+    function register() {
+      return FM.getToken().then(function (r) { if (r && r.token) { send(r.token); } return r; });
+    }
+    function showBanner() {
+      var box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:1100;background:#1d1d24;border:1px solid rgba(201,168,76,0.5);border-radius:18px;padding:14px 16px;color:#fff;font-family:Inter,sans-serif;';
+      var msg = document.createElement('p');
+      msg.style.cssText = 'margin:0 0 10px 0;font-size:14px;line-height:1.5;';
+      msg.textContent = 'Get a daily reminder to read today\'s devotional?';
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+      var later = document.createElement('button');
+      later.textContent = 'Not now';
+      later.style.cssText = 'background:none;border:none;color:#B8A9D9;font-size:14px;padding:8px 12px;cursor:pointer;';
+      var yes = document.createElement('button');
+      yes.textContent = 'Turn on';
+      yes.style.cssText = 'background:#C9A84C;color:#0F0F14;border:none;border-radius:20px;font-weight:700;font-size:14px;padding:8px 20px;cursor:pointer;';
+      later.onclick = function () { store('fwtw_push_later', String(Date.now() + 14 * 86400000)); box.remove(); };
+      yes.onclick = function () {
+        FM.requestPermissions().then(function (r) {
+          if (r && r.receive === 'granted') { register(); }
+          box.remove();
+        }).catch(function () { box.remove(); });
+      };
+      row.appendChild(later);
+      row.appendChild(yes);
+      box.appendChild(msg);
+      box.appendChild(row);
+      document.body.appendChild(box);
+    }
+    FM.checkPermissions().then(function (p) {
+      if (p.receive === 'granted') { register(); return; }
+      if (p.receive === 'denied') return;
+      var views = parseInt(read('fwtw_views') || '0', 10) + 1;
+      store('fwtw_views', String(views));
+      var until = parseInt(read('fwtw_push_later') || '0', 10);
+      if (views < 3 || Date.now() < until) return;
+      showBanner();
+    }).catch(function () {});
+  } catch (e) {}
+})();
+</script>
 </body>
 </html>
