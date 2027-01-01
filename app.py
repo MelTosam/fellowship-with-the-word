@@ -689,6 +689,58 @@ function askAndToken() {
 def push_test():
     return PUSH_TEST_HTML
 
+@app.route('/cron/send-push')
+def cron_send_push():
+    import os, json, hmac
+    import requests as _rq
+    key = os.environ.get('CRON_KEY') or ''
+    given = request.args.get('key') or ''
+    if not key or not hmac.compare_digest(key.encode(), given.encode()):
+        return jsonify({'ok': False, 'error': 'not allowed'}), 403
+    try:
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import Request as GReq
+        info = json.loads(os.environ['FIREBASE_SERVICE_ACCOUNT'])
+        creds = service_account.Credentials.from_service_account_info(info, scopes=['https://www.googleapis.com/auth/firebase.messaging'])
+        creds.refresh(GReq())
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'key problem: ' + str(e)[:200]}), 500
+    url = 'https://fcm.googleapis.com/v1/projects/' + info['project_id'] + '/messages:send'
+    headers = {'Authorization': 'Bearer ' + creds.token, 'Content-Type': 'application/json'}
+    _ensure_device_table()
+    conn, db_type = get_db_connection()
+    ph = get_placeholder(db_type)
+    cur = conn.cursor()
+    cur.execute('SELECT token FROM device_tokens')
+    rows = cur.fetchall()
+    tokens = [(r['token'] if hasattr(r, 'keys') else r[0]) for r in rows]
+    sent = 0
+    removed = 0
+    failed = 0
+    notes = []
+    for tok in tokens:
+        payload = {'message': {'token': tok,
+                   'notification': {'title': 'Fellowship With The Word', 'body': 'Your daily devotional is ready. Take a moment with the Word.'},
+                   'apns': {'payload': {'aps': {'sound': 'default'}}},
+                   'data': {'url': '/'}}}
+        try:
+            resp = _rq.post(url, headers=headers, json=payload, timeout=15)
+        except Exception as e:
+            failed += 1
+            notes.append('network: ' + str(e)[:80])
+            continue
+        if resp.status_code == 200:
+            sent += 1
+        elif resp.status_code == 404 or 'UNREGISTERED' in resp.text:
+            cur.execute('DELETE FROM device_tokens WHERE token = ' + ph, (tok,))
+            removed += 1
+        else:
+            failed += 1
+            notes.append(str(resp.status_code) + ': ' + resp.text[:150])
+    conn.commit()
+    conn.close()
+    return jsonify({'ok': True, 'phones': len(tokens), 'sent': sent, 'removed': removed, 'failed': failed, 'notes': notes[:3]})
+
 @app.route('/terms')
 def terms():
     return render_template('terms.html')

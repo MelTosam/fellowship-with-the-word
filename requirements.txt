@@ -1,4 +1,4 @@
-﻿flask
+flask
 gunicorn
 psycopg2-binary
 python-dotenv
@@ -6,3 +6,4 @@ requests
 werkzeug
 Flask-Session
 Flask-SQLAlchemy
+google-auth
