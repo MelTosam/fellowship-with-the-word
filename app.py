@@ -650,6 +650,45 @@ def save_device_token():
     conn.close()
     return _jsonify({'ok': True})
 
+PUSH_TEST_HTML = r'''<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1.0, viewport-fit=cover'><title>Notification test</title></head>
+<body style='background:#0F0F14;color:#fff;font-family:sans-serif;padding:calc(20px + env(safe-area-inset-top)) 16px 40px;'>
+<h2>Notification test</h2>
+<pre id='out' style='white-space:pre-wrap;font-size:13px;color:#C8DBC9;'>Loading...</pre>
+<button onclick='checkPerm()' style='background:#C9A84C;color:#0F0F14;border:none;border-radius:20px;font-weight:700;padding:10px 18px;margin:6px 6px 6px 0;'>1. Check permission</button>
+<button onclick='askAndToken()' style='background:#C9A84C;color:#0F0F14;border:none;border-radius:20px;font-weight:700;padding:10px 18px;margin:6px 0;'>2. Ask and get token</button>
+<p><a href='/' style='color:#C9A84C;'>Back to home</a></p>
+<script>
+var out = document.getElementById('out');
+function log(t) { out.textContent += '\n' + t; }
+var C = window.Capacitor;
+out.textContent = 'Capacitor present: ' + (!!C);
+if (C) {
+  log('native: ' + (C.isNativePlatform ? C.isNativePlatform() : 'n/a'));
+  log('platform: ' + (C.getPlatform ? C.getPlatform() : 'n/a'));
+  log('plugins: ' + Object.keys(C.Plugins || {}).join(', '));
+}
+var FM = C && C.Plugins && C.Plugins.FirebaseMessaging;
+log('FirebaseMessaging plugin: ' + (!!FM));
+function checkPerm() {
+  if (!FM) { log('no plugin'); return; }
+  FM.checkPermissions().then(function (r) { log('permission: ' + JSON.stringify(r)); }).catch(function (e) { log('error: ' + e); });
+}
+function askAndToken() {
+  if (!FM) { log('no plugin'); return; }
+  FM.requestPermissions().then(function (r) {
+    log('asked: ' + JSON.stringify(r));
+    return FM.getToken();
+  }).then(function (t) {
+    log('token starts: ' + String(t.token).slice(0, 12) + ' length ' + String(t.token).length);
+    return fetch('/api/device-token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: t.token, platform: 'ios'}), credentials: 'same-origin'});
+  }).then(function (r) { log('server said: ' + r.status); }).catch(function (e) { log('error: ' + e); });
+}
+</script></body></html>'''
+
+@app.route('/push-test')
+def push_test():
+    return PUSH_TEST_HTML
+
 @app.route('/terms')
 def terms():
     return render_template('terms.html')
