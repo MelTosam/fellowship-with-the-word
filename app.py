@@ -130,12 +130,75 @@ def get_word_of_the_day():
     index = day_of_year % len(WORD_OF_THE_DAY)
     return WORD_OF_THE_DAY[index]
 
+import threading
+import time as _time
+
+_PG_POOL = None
+_PG_POOL_LOCK = threading.Lock()
+_PG_LAST_USED = {}
+
+class _PooledConnection:
+    # Looks like a normal connection, but close() hands it back to the pool.
+    def __init__(self, pool, conn):
+        self._pool = pool
+        self._conn = conn
+        self._returned = False
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+    def __enter__(self):
+        self._conn.__enter__()
+        return self
+    def __exit__(self, *args):
+        return self._conn.__exit__(*args)
+    def close(self):
+        if self._returned:
+            return
+        self._returned = True
+        conn = self._conn
+        try:
+            if not conn.closed:
+                conn.rollback()
+            _PG_LAST_USED[id(conn)] = _time.time()
+            self._pool.putconn(conn, close=bool(conn.closed))
+        except Exception:
+            try:
+                self._pool.putconn(conn, close=True)
+            except Exception:
+                pass
+
+def _pg_connection(url):
+    global _PG_POOL
+    import psycopg2
+    import psycopg2.pool
+    with _PG_POOL_LOCK:
+        if _PG_POOL is None:
+            _PG_POOL = psycopg2.pool.ThreadedConnectionPool(1, 5, url)
+    for _attempt in range(3):
+        try:
+            conn = _PG_POOL.getconn()
+        except Exception:
+            break
+        healthy = True
+        try:
+            if conn.closed or (_time.time() - _PG_LAST_USED.get(id(conn), 0)) > 20:
+                cur = conn.cursor()
+                cur.execute('SELECT 1')
+                cur.close()
+                conn.rollback()
+        except Exception:
+            healthy = False
+        if healthy:
+            return _PooledConnection(_PG_POOL, conn)
+        try:
+            _PG_POOL.putconn(conn, close=True)
+        except Exception:
+            pass
+    return psycopg2.connect(url)
+
 def get_db_connection():
     DATABASE_URL = os.environ.get('DATABASE_URL')
     if DATABASE_URL and DATABASE_URL.startswith('postgresql'):
-        import psycopg2
-        conn = psycopg2.connect(DATABASE_URL)
-        return conn, 'postgresql'
+        return _pg_connection(DATABASE_URL), 'postgresql'
     else:
         import sqlite3
         conn = sqlite3.connect('fellowship.db')
