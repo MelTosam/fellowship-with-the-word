@@ -204,7 +204,7 @@ def get_db_connection():
         conn = sqlite3.connect('fellowship.db')
         return conn, 'sqlite'
 
-def load_devotionals():
+def _load_devotionals_uncached():
     conn, db_type = get_db_connection()
     cursor = conn.cursor()
     cursor.execute('SELECT id, title, verse, explanation, date FROM devotionals')
@@ -235,7 +235,7 @@ def load_published_devotionals():
     published.sort(key=lambda x: datetime.datetime.strptime(x['date'], '%d-%m-%Y'), reverse=True)
     return published
 
-def load_sermons():
+def _load_sermons_uncached():
     conn, db_type = get_db_connection()
     cursor = conn.cursor()
     cursor.execute('SELECT id, title, date, description, video_url FROM sermons')
@@ -252,6 +252,24 @@ def load_sermons():
         }
         sermons.append(sermon)
     return sermons
+
+_DATA_CACHE = {}
+_DATA_CACHE_SECONDS = 60
+
+def _cached_rows(key, loader):
+    now = _time.time()
+    hit = _DATA_CACHE.get(key)
+    if hit and now - hit[0] < _DATA_CACHE_SECONDS:
+        return [dict(x) for x in hit[1]]
+    data = loader()
+    _DATA_CACHE[key] = (now, data)
+    return [dict(x) for x in data]
+
+def load_devotionals():
+    return _cached_rows('devotionals', _load_devotionals_uncached)
+
+def load_sermons():
+    return _cached_rows('sermons', _load_sermons_uncached)
 
 def get_todays_devotional(devotionals):
     today = datetime.date.today().strftime('%d-%m-%Y')
